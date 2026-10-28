@@ -273,10 +273,16 @@ uint4 memExportSwap(uint4 v, uint endian)
 
 // Vertex fetch without a declared element, after Xenia: the fetch constant
 // gives the dword address (dword 0) and endianness (dword 1, bits 0-1).
+// Guest physical memory is 512 MB; addresses wrap like the console's, which
+// also keeps a garbage index (an unused stream, NaN) inside the buffer
+// instead of faulting the GPU.
+#define GUEST_MEMORY_MASK 0x1FFFFFFCu
+
 uint vfetchLoad(uint byteAddress, uint endian)
 {
 #ifdef __spirv__
-    return memExportSwap32(vk::RawBufferLoad<uint>(g_GuestMemoryBase + byteAddress), endian);
+    return memExportSwap32(
+        vk::RawBufferLoad<uint>(g_GuestMemoryBase + (byteAddress & GUEST_MEMORY_MASK)), endian);
 #else
     return 0;
 #endif
@@ -432,7 +438,7 @@ uint4 memExportToInt(float4 v, uint4 widths, bool isSigned, bool isNorm)
 void memExportStore(uint byteAddress, uint dword)
 {
 #ifdef __spirv__
-    vk::RawBufferStore<uint>(g_GuestMemoryBase + byteAddress, dword);
+    vk::RawBufferStore<uint>(g_GuestMemoryBase + (byteAddress & GUEST_MEMORY_MASK), dword);
 #endif
 }
 
