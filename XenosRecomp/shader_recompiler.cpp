@@ -1984,7 +1984,7 @@ void ShaderRecompiler::recompile(const uint8_t* shaderData, const std::string_vi
                     out += '{';
 
                     indent();
-                    out += "\tclip(oC0.w - g_AlphaThreshold);\n";
+                    out += "\tif (!alphaTestPasses(oC0.w)) discard;\n";
 
                     indent();
                     out += "}";

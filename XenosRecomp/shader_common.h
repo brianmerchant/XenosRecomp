@@ -48,6 +48,7 @@ struct PushConstants
 #define g_VertexFetch(i)           vk::RawBufferLoad<uint2>(g_PushConstants.SharedConstants + 696 + (i) * 8)
 #define g_VertexElement(i)         vk::RawBufferLoad<uint4>(g_PushConstants.SharedConstants + 1464 + (i) * 16)
 #define g_NdcTransform             vk::RawBufferLoad<float4>(g_PushConstants.SharedConstants + 1720, 0x10)
+#define g_AlphaFunc                vk::RawBufferLoad<uint>(g_PushConstants.SharedConstants + 1736)
 
 [[vk::constant_id(0)]] const uint g_SpecConstants = 0;
 
@@ -273,6 +274,29 @@ uint4 memExportSwap(uint4 v, uint endian)
 
 // Vertex fetch without a declared element, after Xenia: the fetch constant
 // gives the dword address (dword 0) and endianness (dword 1, bits 0-1).
+// Alpha test with RB_COLORCONTROL's function (never, <, ==, <=, >, !=, >=,
+// always) against the reference value.
+bool alphaTestPasses(float alpha)
+{
+#ifdef __spirv__
+    uint func = g_AlphaFunc;
+#else
+    uint func = 6;
+#endif
+    float reference = g_AlphaThreshold;
+    switch (func)
+    {
+    case 0: return false;
+    case 1: return alpha < reference;
+    case 2: return alpha == reference;
+    case 3: return alpha <= reference;
+    case 4: return alpha > reference;
+    case 5: return alpha != reference;
+    case 6: return alpha >= reference;
+    default: return true;
+    }
+}
+
 // Guest physical memory is 512 MB; addresses wrap like the console's, which
 // also keeps a garbage index (an unused stream, NaN) inside the buffer
 // instead of faulting the GPU.
