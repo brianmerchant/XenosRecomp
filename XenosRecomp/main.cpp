@@ -27,6 +27,7 @@ struct RecompiledShader
     IDxcBlob* dxil = nullptr;
     std::vector<uint8_t> spirv;
     uint32_t specConstantsMask = 0;
+    uint32_t vertexFetchMask[3] = {};
 };
 
 int main(int argc, char** argv)
@@ -125,6 +126,8 @@ int main(int argc, char** argv)
                 recompiler.recompile(shader.data, include);
 
                 shader.specConstantsMask = recompiler.specConstantsMask;
+                std::copy(std::begin(recompiler.vertexFetchMask), std::end(recompiler.vertexFetchMask),
+                    shader.vertexFetchMask);
 
                 thread_local DxcCompiler dxcCompiler;
 
@@ -171,8 +174,9 @@ int main(int argc, char** argv)
 
         for (auto& [hash, shader] : shaders)
         {
-            f.println("\t{{ 0x{:X}, {}, {}, {}, {}, {} }},",
-                hash, dxil.size(), (shader.dxil != nullptr) ? shader.dxil->GetBufferSize() : 0, spirv.size(), shader.spirv.size(), shader.specConstantsMask);
+            f.println("\t{{ 0x{:X}, {}, {}, {}, {}, {}, {{ 0x{:X}, 0x{:X}, 0x{:X} }} }},",
+                hash, dxil.size(), (shader.dxil != nullptr) ? shader.dxil->GetBufferSize() : 0, spirv.size(), shader.spirv.size(), shader.specConstantsMask,
+                shader.vertexFetchMask[0], shader.vertexFetchMask[1], shader.vertexFetchMask[2]);
 
             if (shader.dxil != nullptr)
             {

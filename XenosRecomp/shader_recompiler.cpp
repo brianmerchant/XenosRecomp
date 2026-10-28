@@ -240,6 +240,9 @@ void ShaderRecompiler::recompile(const VertexFetchInstruction& instr, uint32_t a
         // Mini fetches reuse the previous full fetch's constant, stride and
         // latched index.
         const auto& full = lastFullVertexFetch;
+        uint32_t fetchSlot = full.constIndex * 3 + full.constIndexSelect;
+        if (fetchSlot < 96)
+            vertexFetchMask[fetchSlot / 32] |= 1u << (fetchSlot % 32);
         print("vfetchRaw(vfetchIndex, {}, {}, {}, {}, {}, {}, {}, {}).",
             full.constIndex * 3 + full.constIndexSelect, uint32_t(full.stride), int32_t(instr.offset),
             uint32_t(instr.format), instr.formatCompAll ? "true" : "false", instr.numFormatAll ? "true" : "false",

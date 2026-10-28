@@ -33,6 +33,9 @@ struct ShaderRecompiler : StringBuffer
     std::unordered_map<uint32_t, const char*> samplers;
     std::unordered_map<uint32_t, uint32_t> ifEndLabels;
     uint32_t specConstantsMask = 0;
+    // Vertex fetch constants (0-95) read through vfetchRaw, so the host can
+    // upload only the vertex data a shader reads.
+    uint32_t vertexFetchMask[3] = {};
     bool hasMemExport = false;
     VertexFetchInstruction lastFullVertexFetch{};
     std::unordered_map<uint32_t, uint32_t> declaredElementSlots;
