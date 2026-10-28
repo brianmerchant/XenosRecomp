@@ -114,6 +114,7 @@ int main(int argc, char** argv)
         }
 
         std::atomic<uint32_t> progress = 0;
+        std::atomic<bool> failed = false;
 
         std::for_each(std::execution::par_unseq, shaders.begin(), shaders.end(), [&](auto& hashShaderPair)
             {
@@ -134,10 +135,20 @@ int main(int argc, char** argv)
 #endif
 
                 IDxcBlob* spirv = dxcCompiler.compile(recompiler.out, recompiler.isPixelShader, false, true);
-                assert(spirv != nullptr);
+                if (spirv == nullptr)
+                {
+                    // Asserts are compiled out in release builds; never ship a hole in the cache.
+                    fmt::println(stderr, "SPIR-V compilation failed for shader {:016X}", hashShaderPair.first);
+                    failed = true;
+                    return;
+                }
 
                 bool result = smolv::Encode(spirv->GetBufferPointer(), spirv->GetBufferSize(), shader.spirv, smolv::kEncodeFlagStripDebugInfo);
-                assert(result);
+                if (!result)
+                {
+                    fmt::println(stderr, "smol-v encoding failed for shader {:016X}", hashShaderPair.first);
+                    failed = true;
+                }
 
                 spirv->Release();
 
@@ -145,6 +156,9 @@ int main(int argc, char** argv)
                 if ((currentProgress % 10) == 0 || (currentProgress == shaders.size() - 1))
                     fmt::println("Recompiling shaders... {}%", currentProgress / float(shaders.size()) * 100.0f);
             });
+
+        if (failed)
+            return 1;
 
         fmt::println("Creating shader cache...");
 

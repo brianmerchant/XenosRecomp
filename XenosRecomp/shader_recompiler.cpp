@@ -75,6 +75,7 @@ struct DeclUsageLocation
 };
 
 // NOTE: These are specialized Vulkan locations for Unleashed Recompiled. Change as necessary. Likely not going to work with other games.
+#ifdef UNLEASHED_RECOMP
 static constexpr DeclUsageLocation USAGE_LOCATIONS[] =
 {
     { DeclUsage::Position, 0, 0 },
@@ -95,9 +96,33 @@ static constexpr DeclUsageLocation USAGE_LOCATIONS[] =
     { DeclUsage::TexCoord, 7, 15 },
     { DeclUsage::Position, 1, 15 },
 };
+#endif
 
+// Interface order = location order. Without UNLEASHED_RECOMP the colors come
+// right after TEXCOORD0-7 so a geometry shader passing what pixel shaders read
+// (TEXCOORD0-7, COLOR0-1) stays within 64 input components.
 static constexpr std::pair<DeclUsage, size_t> INTERPOLATORS[] =
 {
+#ifndef UNLEASHED_RECOMP
+    { DeclUsage::TexCoord, 0 },
+    { DeclUsage::TexCoord, 1 },
+    { DeclUsage::TexCoord, 2 },
+    { DeclUsage::TexCoord, 3 },
+    { DeclUsage::TexCoord, 4 },
+    { DeclUsage::TexCoord, 5 },
+    { DeclUsage::TexCoord, 6 },
+    { DeclUsage::TexCoord, 7 },
+    { DeclUsage::Color, 0 },
+    { DeclUsage::Color, 1 },
+    { DeclUsage::TexCoord, 8 },
+    { DeclUsage::TexCoord, 9 },
+    { DeclUsage::TexCoord, 10 },
+    { DeclUsage::TexCoord, 11 },
+    { DeclUsage::TexCoord, 12 },
+    { DeclUsage::TexCoord, 13 },
+    { DeclUsage::TexCoord, 14 },
+    { DeclUsage::TexCoord, 15 },
+#else
     { DeclUsage::TexCoord, 0 },
     { DeclUsage::TexCoord, 1 },
     { DeclUsage::TexCoord, 2 },
@@ -116,14 +141,20 @@ static constexpr std::pair<DeclUsage, size_t> INTERPOLATORS[] =
     { DeclUsage::TexCoord, 15 },
     { DeclUsage::Color, 0 },
     { DeclUsage::Color, 1 }
+#endif
 };
 
+// Descriptor index slots in the shared constants: TEXTURE_SLOTS per dimension,
+// then the sampler indices. 1D textures are sampled as Nx1 2D textures.
 static constexpr std::string_view TEXTURE_DIMENSIONS[] = 
 {
     "2D",
     "3D", 
-    "Cube" 
+    "Cube",
+    "1D"
 };
+
+static constexpr uint32_t TEXTURE_SLOTS = 32;
 
 static FetchDestinationSwizzle getDestSwizzle(uint32_t dstSwizzle, uint32_t index)
 {
@@ -170,14 +201,61 @@ void ShaderRecompiler::recompile(const VertexFetchInstruction& instr, uint32_t a
         ++indentation;
     }
 
+    // The hardware latches the fetch address at full fetches; mini fetches use
+    // it even if the index register has changed since.
+    if (!instr.isMiniFetch)
+    {
+        lastFullVertexFetch = instr;
+        indent();
+        println("vfetchIndex = r{}.{};", uint32_t(instr.srcRegister), SWIZZLES[instr.srcSwizzle]);
+    }
+
     indent();
     print("r{}.", instr.dstRegister);
     printDstSwizzle(instr.dstSwizzle, false);
 
     out += " = ";
 
+    if (auto slot = declaredElementSlots.find(address); slot != declaredElementSlots.end())
+    {
+        print("vfetchElement(vfetchIndex, {}).", slot->second);
+        printDstSwizzle(instr.dstSwizzle, true);
+        out += ";\n";
+        printDstSwizzle01(instr.dstRegister, instr.dstSwizzle);
+
+        if (instr.isPredicated)
+        {
+            --indentation;
+            indent();
+            out += "}\n";
+        }
+        return;
+    }
+
     auto findResult = vertexElements.find(address);
-    assert(findResult != vertexElements.end());
+    if (findResult == vertexElements.end())
+    {
+        // Not bound to a declared element (e.g. skinning shaders reading
+        // vertices by index): read guest memory through the fetch constant.
+        // Mini fetches reuse the previous full fetch's constant, stride and
+        // latched index.
+        const auto& full = lastFullVertexFetch;
+        print("vfetchRaw(vfetchIndex, {}, {}, {}, {}, {}, {}, {}, {}).",
+            full.constIndex * 3 + full.constIndexSelect, uint32_t(full.stride), int32_t(instr.offset),
+            uint32_t(instr.format), instr.formatCompAll ? "true" : "false", instr.numFormatAll ? "true" : "false",
+            int32_t(instr.expAdjust), full.isIndexRounded ? "true" : "false");
+        printDstSwizzle(instr.dstSwizzle, true);
+        out += ";\n";
+        printDstSwizzle01(instr.dstRegister, instr.dstSwizzle);
+
+        if (instr.isPredicated)
+        {
+            --indentation;
+            indent();
+            out += "}\n";
+        }
+        return;
+    }
 
     switch (findResult->second.usage)
     {
@@ -336,6 +414,9 @@ void ShaderRecompiler::recompile(const TextureFetchInstruction& instr, bool bicu
 
     switch (instr.dimension)
     {
+    case TextureDimension::Texture1D:
+        print(", {}", instr.offsetX * 0.5f);
+        break;
     case TextureDimension::Texture2D:
         print(", float2({}, {})", instr.offsetX * 0.5f, instr.offsetY * 0.5f);
         break;
@@ -358,6 +439,28 @@ void ShaderRecompiler::recompile(const TextureFetchInstruction& instr, bool bicu
         indent();
         out += "}\n";
     }
+}
+
+// Memory export (eA = 32, eM0-eM4 = 33-37). Writing eA starts a new export:
+// whatever the previous one wrote to eM# is stored first. Code emitted here
+// lands before the write itself. Returns "" for other registers.
+const char* ShaderRecompiler::memExportRegister(uint32_t exportRegister)
+{
+    static const char* const names[] = { "eA", "eM0", "eM1", "eM2", "eM3", "eM4" };
+    if (exportRegister < 32 || exportRegister > 37)
+        return "";
+
+    hasMemExport = true;
+    // Bit 5 of the spec constants mask (unused by the shaders) tells the
+    // renderer the shader writes memory.
+    specConstantsMask |= SPEC_CONSTANT_MEMEXPORT;
+    indent();
+    if (exportRegister == 32)
+        out += "memExport(eA, eM0, eM1, eM2, eM3, eM4, eMWritten); eMWritten = 0;\n";
+    else
+        println("eMWritten |= {}u;", 1u << (exportRegister - 33));
+
+    return names[exportRegister - 32];
 }
 
 void ShaderRecompiler::recompile(const AluInstruction& instr)
@@ -599,6 +702,9 @@ void ShaderRecompiler::recompile(const AluInstruction& instr)
             case ExportRegister::PSDepth:
                 exportRegister = "oDepth";
                 break;
+            default:
+                exportRegister = memExportRegister(instr.vectorDest);
+                break;
             }
         }
         else
@@ -625,6 +731,10 @@ void ShaderRecompiler::recompile(const AluInstruction& instr)
 
             default:
             {
+                exportRegister = memExportRegister(instr.vectorDest);
+                if (!exportRegister.empty())
+                    break;
+
                 auto findResult = interpolators.find(instr.vectorDest);
                 assert(findResult != interpolators.end());
                 exportRegister = findResult->second;
@@ -1105,6 +1215,10 @@ void ShaderRecompiler::recompile(const uint8_t* shaderData, const std::string_vi
     assert((shaderContainer->flags & 0xFFFFFF00) == 0x102A1100);
     assert(shaderContainer->constantTableOffset != NULL);
 
+    // Vertex shaders have no derivatives: texture fetches sample mip 0.
+    if ((shaderContainer->flags & 0xFF) == 1)
+        out += "#define XENOS_VERTEX_SHADER\n";
+
     out += include;
     out += '\n';
 
@@ -1174,17 +1288,28 @@ void ShaderRecompiler::recompile(const uint8_t* shaderData, const std::string_vi
             for (size_t j = 0; j < std::size(TEXTURE_DIMENSIONS); j++)
             {
                 println("#define {}_Texture{}DescriptorIndex vk::RawBufferLoad<uint>(g_PushConstants.SharedConstants + {})",
-                    constantName, TEXTURE_DIMENSIONS[j], j * 64 + constantInfo->registerIndex * 4);
+                    constantName, TEXTURE_DIMENSIONS[j], (j * TEXTURE_SLOTS + constantInfo->registerIndex) * 4);
             }
 
             println("#define {}_SamplerDescriptorIndex vk::RawBufferLoad<uint>(g_PushConstants.SharedConstants + {})",
-                constantName, std::size(TEXTURE_DIMENSIONS) * 64 + constantInfo->registerIndex * 4);
+                constantName, (std::size(TEXTURE_DIMENSIONS) * TEXTURE_SLOTS + constantInfo->registerIndex) * 4);
 
             samplers.emplace(constantInfo->registerIndex, constantName);
             break;
         }
 
         }
+    }
+
+    for (uint32_t slot = 0; slot < TEXTURE_SLOTS; slot++)
+    {
+        for (size_t j = 0; j < std::size(TEXTURE_DIMENSIONS); j++)
+        {
+            println("#define s{}_Texture{}DescriptorIndex vk::RawBufferLoad<uint>(g_PushConstants.SharedConstants + {})",
+                slot, TEXTURE_DIMENSIONS[j], (j * TEXTURE_SLOTS + slot) * 4);
+        }
+        println("#define s{}_SamplerDescriptorIndex vk::RawBufferLoad<uint>(g_PushConstants.SharedConstants + {})",
+            slot, (std::size(TEXTURE_DIMENSIONS) * TEXTURE_SLOTS + slot) * 4);
     }
 
     out += "\n#else\n\n";
@@ -1254,8 +1379,9 @@ void ShaderRecompiler::recompile(const uint8_t* shaderData, const std::string_vi
         if (constantInfo->registerSet == RegisterSet::Bool)
         {
             const char* constantName = reinterpret_cast<const char*>(constantTableData + constantInfo->name);
-            println("\t#define {} (1 << {})", constantName, constantInfo->registerIndex + (isPixelShader ? 16 : 0));
-            boolConstants.emplace(constantInfo->registerIndex, constantName);
+            uint32_t boolAddress = constantInfo->registerIndex + (isPixelShader ? 128 : 0);
+            println("\t// {}: b{}", constantName, boolAddress);
+            boolConstants.emplace(boolAddress, constantName);
         }
     }
 
@@ -1301,7 +1427,24 @@ void ShaderRecompiler::recompile(const uint8_t* shaderData, const std::string_vi
     }
     else
     {
+        // Without UNLEASHED_RECOMP no vertex inputs are declared: every
+        // vertex fetch reads guest memory, as the hardware does. Fetches of
+        // declared elements get their format, offset and stride at draw time
+        // (D3D patches them into the microcode from the vertex declaration on
+        // the console): element slot i is the i-th element in the container.
         auto vertexShader = reinterpret_cast<const VertexShader*>(shader);
+    #ifndef UNLEASHED_RECOMP
+        for (uint32_t i = 0; i < vertexShader->vertexElementCount; i++)
+        {
+            union
+            {
+                VertexElement vertexElement;
+                uint32_t value;
+            };
+            value = vertexShader->vertexElementsAndInterpolators[vertexShader->field18 + i];
+            declaredElementSlots.emplace(uint32_t(vertexElement.address), i);
+        }
+    #else
         for (uint32_t i = 0; i < vertexShader->vertexElementCount; i++)
         {
             union
@@ -1338,6 +1481,7 @@ void ShaderRecompiler::recompile(const uint8_t* shaderData, const std::string_vi
 
             vertexElements.emplace(uint32_t(vertexElement.address), vertexElement);
         }
+    #endif
 
     #ifdef UNLEASHED_RECOMP
         if (hasIndexCount)
@@ -1345,6 +1489,8 @@ void ShaderRecompiler::recompile(const uint8_t* shaderData, const std::string_vi
             out += "\tin uint iVertexId : SV_VertexID,\n";
             out += "\tin uint iInstanceId : SV_InstanceID,\n";
         }
+    #else
+        out += "\tin uint iVertexId : SV_VertexID,\n";
     #endif
 
         out += "\tout float4 oPos : SV_Position";
@@ -1471,6 +1617,12 @@ void ShaderRecompiler::recompile(const uint8_t* shaderData, const std::string_vi
             {
                 out += "float4(iVertexId + g_IndexCount.x * iInstanceId, 0.0, 0.0, 0.0);\n";
             }
+        #else
+            else if (!isPixelShader && i == 0)
+            {
+                // Vertex shaders start with the vertex index in r0.x.
+                out += "float4(iVertexId, 0.0, 0.0, 0.0);\n";
+            }
         #endif
             else
             {
@@ -1482,6 +1634,10 @@ void ShaderRecompiler::recompile(const uint8_t* shaderData, const std::string_vi
     out += "\tint a0 = 0;\n";
     out += "\tint aL = 0;\n";
     out += "\tbool p0 = false;\n";
+    out += "\tfloat4 eA = 0.0;\n";
+    out += "\tfloat4 eM0 = 0.0, eM1 = 0.0, eM2 = 0.0, eM3 = 0.0, eM4 = 0.0;\n";
+    out += "\tuint eMWritten = 0;\n";
+    out += "\tfloat vfetchIndex = 0.0;\n";
     out += "\tfloat ps = 0.0;\n";
     if (isPixelShader)
     {
@@ -1630,7 +1786,7 @@ void ShaderRecompiler::recompile(const uint8_t* shaderData, const std::string_vi
                 address = cfInstr.condExec.address;
                 count = cfInstr.condExec.count;
                 sequence = cfInstr.condExec.sequence;
-                shouldReturn = (cfInstr.opcode == ControlFlowOpcode::CondExecEnd || cfInstr.opcode == ControlFlowOpcode::CondExecEnd);
+                shouldReturn = (cfInstr.opcode == ControlFlowOpcode::CondExecEnd || cfInstr.opcode == ControlFlowOpcode::CondExecPredCleanEnd);
                 break;
 
             case ControlFlowOpcode::CondExecPred:
@@ -1694,11 +1850,8 @@ void ShaderRecompiler::recompile(const uint8_t* shaderData, const std::string_vi
                     }
                     else
                     {
-                        auto findResult = boolConstants.find(cfInstr.condJmp.boolAddress);
-                        if (findResult != boolConstants.end())
-                            println("if ((g_Booleans & {}) {}= 0)", findResult->second, cfInstr.condJmp.condition ^ simpleControlFlow ? "!" : "=");
-                        else
-                            println("if (b{} {}= 0)", uint32_t(cfInstr.condJmp.boolAddress), cfInstr.condJmp.condition ^ simpleControlFlow ? "!" : "=");
+                        uint32_t boolAddress = cfInstr.condJmp.boolAddress;
+                        println("if ((g_Booleans({}) & {}u) {}= 0)", boolAddress >> 5, 1u << (boolAddress & 31), cfInstr.condJmp.condition ^ simpleControlFlow ? "!" : "=");
                     }
 
                     if (simpleControlFlow)
@@ -1717,6 +1870,23 @@ void ShaderRecompiler::recompile(const uint8_t* shaderData, const std::string_vi
                 }
                 break;
             }
+            }
+
+            // cexec on a bool constant: the block runs only when the bool
+            // matches the condition (the end, if any, happens either way).
+            bool boolConditionalExec = cfInstr.opcode == ControlFlowOpcode::CondExec ||
+                cfInstr.opcode == ControlFlowOpcode::CondExecEnd ||
+                cfInstr.opcode == ControlFlowOpcode::CondExecPredClean ||
+                cfInstr.opcode == ControlFlowOpcode::CondExecPredCleanEnd;
+            if (boolConditionalExec)
+            {
+                uint32_t boolAddress = cfInstr.condExec.boolAddress;
+                indent();
+                println("if (((g_Booleans({}) & {}u) != 0) == {})", boolAddress >> 5, 1u << (boolAddress & 31),
+                    cfInstr.condExec.condition ? "true" : "false");
+                indent();
+                out += "{\n";
+                ++indentation;
             }
 
             auto instructionCode = code + address * 3;
@@ -1792,6 +1962,13 @@ void ShaderRecompiler::recompile(const uint8_t* shaderData, const std::string_vi
                 instructionCode += 3;
             }
 
+            if (boolConditionalExec)
+            {
+                --indentation;
+                indent();
+                out += "}\n";
+            }
+
             if (shouldReturn)
             {
                 if (isPixelShader)
@@ -1830,11 +2007,17 @@ void ShaderRecompiler::recompile(const uint8_t* shaderData, const std::string_vi
                 {
                 #ifdef UNLEASHED_RECOMP
                     if (!hasMtxProjection)
-                #endif
                     {
                         out += "\toPos.xy += g_HalfPixelOffset * oPos.w;\n";
                     }
+                #else
+                    out += "\toPos.xy = oPos.xy * g_NdcTransform.xy + g_NdcTransform.zw * oPos.w;\n";
+                #endif
                 }
+
+                // Unconditional: an exit can be emitted before the first export.
+                indent();
+                out += "memExport(eA, eM0, eM1, eM2, eM3, eM4, eMWritten);\n";
 
                 if (simpleControlFlow)
                 {

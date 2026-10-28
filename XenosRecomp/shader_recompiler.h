@@ -33,6 +33,9 @@ struct ShaderRecompiler : StringBuffer
     std::unordered_map<uint32_t, const char*> samplers;
     std::unordered_map<uint32_t, uint32_t> ifEndLabels;
     uint32_t specConstantsMask = 0;
+    bool hasMemExport = false;
+    VertexFetchInstruction lastFullVertexFetch{};
+    std::unordered_map<uint32_t, uint32_t> declaredElementSlots;
 
 #ifdef UNLEASHED_RECOMP
     bool hasMtxProjection = false;
@@ -44,6 +47,8 @@ struct ShaderRecompiler : StringBuffer
         for (uint32_t i = 0; i < indentation; i++)
             out += '\t';
     }
+
+    const char* memExportRegister(uint32_t exportRegister);
 
     void printDstSwizzle(uint32_t dstSwizzle, bool operand);
     void printDstSwizzle01(uint32_t dstRegister, uint32_t dstSwizzle);
