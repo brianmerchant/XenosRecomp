@@ -553,6 +553,23 @@ void ShaderRecompiler::recompile(const AluInstruction& instr)
                 break;
             }
 
+            // The first constant operand takes its addressing mode from
+            // const0Relative, any later one from const1Relative (Xenia's
+            // src_const_is_addressed).
+            bool constRelative = false;
+            switch (operand)
+            {
+            case VECTOR_0:
+                constRelative = instr.const0Relative;
+                break;
+            case VECTOR_1:
+                constRelative = instr.src1Select ? instr.const0Relative : instr.const1Relative;
+                break;
+            default:
+                constRelative = (instr.src1Select && instr.src2Select) ? instr.const0Relative : instr.const1Relative;
+                break;
+            }
+
             std::string regFormatted;
 
             if (select)
@@ -577,18 +594,18 @@ void ShaderRecompiler::recompile(const AluInstruction& instr)
                     #endif
                         {
                             regFormatted = fmt::format("{}({}{})", constantName,
-                                reg - findResult->second->registerIndex, instr.const0Relative ? (instr.constAddressRegisterRelative ? " + a0" : " + aL") : "");
+                                reg - findResult->second->registerIndex, constRelative ? (instr.constAddressRegisterRelative ? " + a0" : " + aL") : "");
                         }
                     }
                     else
                     {
-                        assert(!instr.const0Relative && !instr.const1Relative);
+                        assert(!constRelative);
                         regFormatted = constantName;
                     }
                 }
                 else
                 {
-                    assert(!instr.const0Relative && !instr.const1Relative);
+                    assert(!constRelative);
                     regFormatted = fmt::format("c{}", reg);
                 }
             }
