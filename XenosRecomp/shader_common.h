@@ -342,7 +342,14 @@ float4 vfetchRaw(float indexValue, uint fetchConstant, uint stride, int offset, 
 #endif
     uint endian = constant.y & 3;
     int index = int(floor(isIndexRounded ? indexValue + 0.5 : indexValue));
-    uint address = (constant.x & 0xFFFFFFFCu) + uint(index * int(stride) + offset) * 4;
+    int position = index * int(stride) + offset;  // in dwords from the buffer start
+    uint address = (constant.x & 0xFFFFFFFCu) + uint(position) * 4;
+    // Outside the buffer the fetch constant describes (size in dwords, bits
+    // 2-25): zero, instead of whatever memory lies there (a stray vertex
+    // collapses rather than flying off).
+    uint size = (constant.y >> 2) & 0xFFFFFFu;
+    if (position < 0 || uint(position) >= size)
+        return 0.0;
 
     uint d0 = vfetchLoad(address, endian);
     // Components a format lacks read as 0 (the fetch swizzle supplies constants).
