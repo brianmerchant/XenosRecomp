@@ -16,6 +16,20 @@
 #define FLT_MIN asfloat(0xff7fffff)
 #define FLT_MAX asfloat(0x7f7fffff)
 
+// Xenos multiplies as Shader Model 3: +-0 or a denormal times anything (an
+// infinity or NaN too) is 0. Games rely on it: a blend weight of 0 hides a
+// garbage stream (NaN) instead of turning the vertex into NaN. After Xenia's
+// ZeroIfAnyOperandIsZero.
+#define XE_MUL_ZERO(T) \
+    precise T mulz(T a, T b) { return select(or(abs(a) < asfloat(0x00800000), abs(b) < asfloat(0x00800000)), (T)0.0, a * b); }
+XE_MUL_ZERO(float)
+XE_MUL_ZERO(float2)
+XE_MUL_ZERO(float3)
+XE_MUL_ZERO(float4)
+precise float dotz(float4 a, float4 b) { precise float4 p = mulz(a, b); return p.x + p.y + p.z + p.w; }
+precise float dotz(float3 a, float3 b) { precise float3 p = mulz(a, b); return p.x + p.y + p.z; }
+precise float dotz(float2 a, float2 b) { precise float2 p = mulz(a, b); return p.x + p.y; }
+
 #ifdef __spirv__
 
 struct PushConstants
@@ -240,11 +254,11 @@ float4 cube(float4 value, inout CubeMapData cubeMapData)
     return float4(0.0, 0.0, 0.0, index);
 }
 
-float4 dst(float4 src0, float4 src1)
+precise float4 dst(float4 src0, float4 src1)
 {
     float4 dest;
     dest.x = 1.0;
-    dest.y = src0.y * src1.y;
+    dest.y = mulz(src0.y, src1.y);
     dest.z = src0.z;
     dest.w = src1.w;
     return dest;
