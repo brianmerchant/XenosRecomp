@@ -489,7 +489,9 @@ void ShaderRecompiler::recompile(const AluInstruction& instr)
         SCALAR_CONSTANT_1
     };
 
-    auto op = [&](size_t operand)
+    // slot: one component of a vector operand (its swizzle's slot 0-3)
+    // instead of the components the write mask selects.
+    auto op = [&](size_t operand, int slot = -1)
         {
             size_t reg = 0;
             size_t swizzle = 0;
@@ -649,6 +651,9 @@ void ShaderRecompiler::recompile(const AluInstruction& instr)
                     break;
                 }
 
+                if (slot >= 0)
+                    mask = 1u << slot;
+
                 for (size_t i = 0; i < 4; i++)
                 {
                     if ((mask >> i) & 0x1)
@@ -673,6 +678,22 @@ void ShaderRecompiler::recompile(const AluInstruction& instr)
                 result += ")";
 
             return result;
+        };
+
+    // A predicate push's comparison of src1 with 0.
+    auto pushComparison = [&]() -> const char*
+        {
+            switch (instr.vectorOpcode)
+            {
+            case AluVectorOpcode::SetpEqPush:
+                return "==";
+            case AluVectorOpcode::SetpNePush:
+                return "!=";
+            case AluVectorOpcode::SetpGtPush:
+                return ">";
+            default:
+                return ">=";
+            }
         };
 
     switch (instr.vectorOpcode)
@@ -766,26 +787,9 @@ void ShaderRecompiler::recompile(const AluInstruction& instr)
 
     if (instr.vectorOpcode >= AluVectorOpcode::SetpEqPush && instr.vectorOpcode <= AluVectorOpcode::SetpGePush)
     {
+        // The predicate from src0.w and src1.w (the result, below, from .x).
         indent();
-        print("p0 = {} == 0.0 && {} ", op(VECTOR_0), op(VECTOR_1));
-
-        switch (instr.vectorOpcode)
-        {
-        case AluVectorOpcode::SetpEqPush:
-            out += "==";
-            break;
-        case AluVectorOpcode::SetpNePush:
-            out += "!=";
-            break;
-        case AluVectorOpcode::SetpGtPush:
-            out += ">";
-            break;
-        case AluVectorOpcode::SetpGePush:
-            out += ">=";
-            break;
-        }
-
-        out += " 0.0;\n";
+        println("p0 = {} == 0.0 && {} {} 0.0;", op(VECTOR_0, 3), op(VECTOR_1, 3), pushComparison());
     }
     else if (instr.vectorOpcode >= AluVectorOpcode::MaxA)
     {
@@ -905,7 +909,10 @@ void ShaderRecompiler::recompile(const AluInstruction& instr)
         case AluVectorOpcode::SetpNePush:
         case AluVectorOpcode::SetpGtPush:
         case AluVectorOpcode::SetpGePush:
-            print("p0 ? 0.0 : {} + 1.0", op(VECTOR_0));
+            // dest = (src0.x == 0 && src1.x <op> 0) ? 0 : src0.x + 1, in every
+            // written component.
+            print("({0} == 0.0 && {1} {2} 0.0) ? 0.0 : {0} + 1.0", op(VECTOR_0, 0), op(VECTOR_1, 0),
+                pushComparison());
             break;
 
         case AluVectorOpcode::KillEq:
@@ -1079,7 +1086,8 @@ void ShaderRecompiler::recompile(const AluInstruction& instr)
             break;
 
         case AluScalarOpcode::SetpInv:
-            print("{0} == 0.0 ? 1.0 : {0}", op(SCALAR_0));
+            // 1 becomes 0 (and sets p0), 0 becomes 1, any other count stays.
+            print("{0} == 1.0 ? 0.0 : ({0} == 0.0 ? 1.0 : {0})", op(SCALAR_0));
             break;
 
         case AluScalarOpcode::SetpPop:
