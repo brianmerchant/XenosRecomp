@@ -36,6 +36,10 @@ struct ShaderRecompiler : StringBuffer
     // Vertex fetch constants (0-95) read through vfetchRaw, so the host can
     // upload only the vertex data a shader reads.
     uint32_t vertexFetchMask[3] = {};
+    // Float constant registers (0-255) read from the host's constant buffer, and
+    // the texture fetch slots (0-31) sampled: the host uploads and binds only these.
+    uint64_t floatConstantMask[4] = {};
+    uint32_t textureSlotMask = 0;
     bool hasMemExport = false;
     VertexFetchInstruction lastFullVertexFetch{};
     std::unordered_map<uint32_t, uint32_t> declaredElementSlots;

@@ -28,6 +28,8 @@ struct RecompiledShader
     std::vector<uint8_t> spirv;
     uint32_t specConstantsMask = 0;
     uint32_t vertexFetchMask[3] = {};
+    uint64_t floatConstantMask[4] = {};
+    uint32_t textureSlotMask = 0;
 };
 
 int main(int argc, char** argv)
@@ -128,6 +130,9 @@ int main(int argc, char** argv)
                 shader.specConstantsMask = recompiler.specConstantsMask;
                 std::copy(std::begin(recompiler.vertexFetchMask), std::end(recompiler.vertexFetchMask),
                     shader.vertexFetchMask);
+                std::copy(std::begin(recompiler.floatConstantMask), std::end(recompiler.floatConstantMask),
+                    shader.floatConstantMask);
+                shader.textureSlotMask = recompiler.textureSlotMask;
 
                 thread_local DxcCompiler dxcCompiler;
 
@@ -174,9 +179,11 @@ int main(int argc, char** argv)
 
         for (auto& [hash, shader] : shaders)
         {
-            f.println("\t{{ 0x{:X}, {}, {}, {}, {}, {}, {{ 0x{:X}, 0x{:X}, 0x{:X} }} }},",
+            f.println("\t{{ 0x{:X}, {}, {}, {}, {}, {}, {{ 0x{:X}, 0x{:X}, 0x{:X} }}, {{ 0x{:X}, 0x{:X}, 0x{:X}, 0x{:X} }}, 0x{:X} }},",
                 hash, dxil.size(), (shader.dxil != nullptr) ? shader.dxil->GetBufferSize() : 0, spirv.size(), shader.spirv.size(), shader.specConstantsMask,
-                shader.vertexFetchMask[0], shader.vertexFetchMask[1], shader.vertexFetchMask[2]);
+                shader.vertexFetchMask[0], shader.vertexFetchMask[1], shader.vertexFetchMask[2],
+                shader.floatConstantMask[0], shader.floatConstantMask[1], shader.floatConstantMask[2], shader.floatConstantMask[3],
+                shader.textureSlotMask);
 
             if (shader.dxil != nullptr)
             {
@@ -222,6 +229,8 @@ int main(int argc, char** argv)
         f.println("const size_t g_spirvCacheCompressedSize = {};", spirvCompressed.size());
         f.println("const size_t g_spirvCacheDecompressedSize = {};", spirv.size());
         f.println("const size_t g_shaderCacheEntryCount = {};", shaders.size());
+        // A cache from before the masks would leave them zero: the renderer links against this.
+        f.println("extern const int g_shaderCacheHasMasks = 1;");
 
         writeAllBytes(output, f.out.data(), f.out.size());
     }

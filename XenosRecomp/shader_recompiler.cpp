@@ -309,6 +309,8 @@ void ShaderRecompiler::recompile(const TextureFetchInstruction& instr, bool bicu
     if (instr.opcode != FetchOpcode::TextureFetch && instr.opcode != FetchOpcode::GetTextureWeights)
         return;
 
+    textureSlotMask |= 1u << (instr.constIndex & 31);
+
     if (instr.isPredicated)
     {
         indent();
@@ -583,6 +585,17 @@ void ShaderRecompiler::recompile(const AluInstruction& instr)
                 auto findResult = float4Constants.find(reg);
                 if (findResult != float4Constants.end())
                 {
+                    // The registers the host must upload: this one, or with relative addressing
+                    // the whole file (the define clamps the top only; a0 can be negative).
+                    uint32_t first = reg, last = reg;
+                    if (constRelative && findResult->second->registerCount > 1)
+                    {
+                        first = 0;
+                        last = (isPixelShader ? 224 : 256) - 1;
+                    }
+                    for (uint32_t r = first; r <= last && r < 256; r++)
+                        floatConstantMask[r / 64] |= 1ull << (r % 64);
+
                     const char* constantName = reinterpret_cast<const char*>(constantTableData + findResult->second->name);
                     if (findResult->second->registerCount > 1)
                     {
