@@ -814,10 +814,20 @@ void ShaderRecompiler::recompile(const AluInstruction& instr)
     if (instr.exportData)
         vectorWriteMask &= ~instr.scalarWriteMask;
 
+    // With a scalar op in the same instruction, a temp register's vector
+    // result is held and written after the scalar op has read its sources
+    // (below, before the scalar result is written, as before).
+    const bool holdVector = vectorWriteMask != 0 && exportRegister.empty() &&
+        instr.scalarOpcode != AluScalarOpcode::RetainPrev;
+
     if (vectorWriteMask != 0)
     {
         indent();
-        if (!exportRegister.empty())
+        if (holdVector)
+        {
+            out += "vectorResult.";
+        }
+        else if (!exportRegister.empty())
         {
             out += exportRegister;
             out += '.';
@@ -1179,6 +1189,18 @@ void ShaderRecompiler::recompile(const AluInstruction& instr)
             println("a0 = (int)clamp(floor({}), -256.0, 255.0);", op(SCALAR_0));
             break;
         }
+    }
+
+    if (holdVector)
+    {
+        std::string mask;
+        for (size_t i = 0; i < 4; i++)
+        {
+            if ((vectorWriteMask >> i) & 0x1)
+                mask += SWIZZLES[i];
+        }
+        indent();
+        println("r{}.{} = vectorResult.{};", instr.vectorDest, mask, mask);
     }
 
     uint32_t scalarWriteMask = instr.scalarWriteMask;
@@ -1703,6 +1725,9 @@ void ShaderRecompiler::recompile(const uint8_t* shaderData, const std::string_vi
     out += "\tuint eMWritten = 0;\n";
     out += "\tfloat vfetchIndex = 0.0;\n";
     println("\t{}float ps = 0.0;", precise);
+    // A vector result held while the scalar op of the same instruction reads
+    // its sources (Xenos reads both ops' sources before writing either).
+    println("\t{}float4 vectorResult = 0.0;", precise);
     if (!isPixelShader)
     {
         out += "#ifdef __spirv__\n";
