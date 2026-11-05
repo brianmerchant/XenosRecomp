@@ -63,7 +63,9 @@ struct PushConstants
 #define g_GuestMemoryBase          vk::RawBufferLoad<uint64_t>(g_PushConstants.SharedConstants + 688, 8)
 #define g_VertexFetch(i)           vk::RawBufferLoad<uint2>(g_PushConstants.SharedConstants + 696 + (i) * 8)
 #define g_VertexElement(i)         vk::RawBufferLoad<uint4>(g_PushConstants.SharedConstants + 1464 + (i) * 16)
-#define g_NdcTransform             vk::RawBufferLoad<float4>(g_PushConstants.SharedConstants + 1720, 0x10)
+// (at 1720: 8-aligned, not 16; a load declared 16-aligned reads garbage on
+// NVIDIA, and then every vertex lands off screen)
+#define g_NdcTransform             vk::RawBufferLoad<float4>(g_PushConstants.SharedConstants + 1720, 8)
 #define g_AlphaFunc                vk::RawBufferLoad<uint>(g_PushConstants.SharedConstants + 1736)
 #define g_ResolutionScale          vk::RawBufferLoad<float>(g_PushConstants.SharedConstants + 1740)
 
