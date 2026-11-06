@@ -25,11 +25,15 @@ struct ShaderRecompiler : StringBuffer
 {
     uint32_t indentation = 0;
     bool isPixelShader = false;
-    // NG2: a pixel shader that hides a character's cut-off parts compares
-    // TEXCOORD6.y (the part's id, the same at each of its vertices) with the
-    // ids in SupDel to 0.0001. Interpolated, it comes out a hair off at some
-    // pixels on NVIDIA: those parts showed speckled. Read flat, it's exact.
-    bool flatTexCoord6 = false;
+    // NG2: a pixel shader that hides a character's cut-off parts reads
+    // TEXCOORD6.y, the part's id (a whole number), and compares it with the
+    // ids in SupDel: to 0.0001, or (two shaders) by its whole-number part.
+    // Interpolated, it comes out a hair off inside a part on NVIDIA (speckled
+    // cut limbs; 4.99995 taken as part 4); it is snapped to the whole number
+    // when within 0.001 of one. It stays interpolated: the triangles joining
+    // two parts must get in-between values, as on the console (flat made the
+    // joins of cut limbs show as long stretched triangles).
+    bool snapTexCoord6 = false;
     const uint8_t* constantTableData = nullptr;
     std::unordered_map<uint32_t, VertexElement> vertexElements;
     std::unordered_map<uint32_t, std::string> interpolators;
