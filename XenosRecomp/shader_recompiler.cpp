@@ -1304,6 +1304,9 @@ void ShaderRecompiler::recompile(const uint8_t* shaderData, const std::string_vi
 
         const char* constantName = reinterpret_cast<const char*>(constantTableData + constantInfo->name);
 
+        if (isPixelShader && strcmp(constantName, "SupDel") == 0)
+            flatTexCoord6 = true;
+
     #ifdef UNLEASHED_RECOMP
         if (!isPixelShader)
         {
@@ -1484,7 +1487,11 @@ void ShaderRecompiler::recompile(const uint8_t* shaderData, const std::string_vi
         out += "\tin float4 iPos : SV_Position,\n";
 
         for (auto& [usage, usageIndex] : INTERPOLATORS)
-            println("\tin float4 i{0}{1} : {2}{1},", USAGE_VARIABLES[uint32_t(usage)], usageIndex, USAGE_SEMANTICS[uint32_t(usage)]);
+        {
+            bool flat = flatTexCoord6 && usage == DeclUsage::TexCoord && usageIndex == 6;
+            println("\tin {3}float4 i{0}{1} : {2}{1},", USAGE_VARIABLES[uint32_t(usage)], usageIndex, USAGE_SEMANTICS[uint32_t(usage)],
+                flat ? "nointerpolation " : "");
+        }
 
         out += "#ifdef __spirv__\n";
         out += "\tin bool iFace : SV_IsFrontFace\n";

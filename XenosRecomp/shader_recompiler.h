@@ -25,6 +25,11 @@ struct ShaderRecompiler : StringBuffer
 {
     uint32_t indentation = 0;
     bool isPixelShader = false;
+    // NG2: a pixel shader that hides a character's cut-off parts compares
+    // TEXCOORD6.y (the part's id, the same at each of its vertices) with the
+    // ids in SupDel to 0.0001. Interpolated, it comes out a hair off at some
+    // pixels on NVIDIA: those parts showed speckled. Read flat, it's exact.
+    bool flatTexCoord6 = false;
     const uint8_t* constantTableData = nullptr;
     std::unordered_map<uint32_t, VertexElement> vertexElements;
     std::unordered_map<uint32_t, std::string> interpolators;
