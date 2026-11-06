@@ -26,6 +26,7 @@ struct RecompiledShader
     uint8_t* data = nullptr;
     IDxcBlob* dxil = nullptr;
     std::vector<uint8_t> spirv;
+    std::vector<uint8_t> spirvBarycentric;  // a variant (NG2_BARYCENTRIC), or empty
     uint32_t specConstantsMask = 0;
     uint32_t vertexFetchMask[3] = {};
     uint64_t floatConstantMask[4] = {};
@@ -160,6 +161,21 @@ int main(int argc, char** argv)
 
                 spirv->Release();
 
+                // Shaders with a NG2_BARYCENTRIC variant: compiled again with it
+                // (used where the GPU has fragment shader barycentrics).
+                if (recompiler.snapTexCoord6)
+                {
+                    IDxcBlob* variant = dxcCompiler.compile(recompiler.out, recompiler.isPixelShader, false, true, true);
+                    if (variant == nullptr ||
+                        !smolv::Encode(variant->GetBufferPointer(), variant->GetBufferSize(), shader.spirvBarycentric, smolv::kEncodeFlagStripDebugInfo))
+                    {
+                        fmt::println(stderr, "SPIR-V barycentric variant failed for shader {:016X}", hashShaderPair.first);
+                        failed = true;
+                    }
+                    if (variant != nullptr)
+                        variant->Release();
+                }
+
                 size_t currentProgress = ++progress;
                 if ((currentProgress % 10) == 0 || (currentProgress == shaders.size() - 1))
                     fmt::println("Recompiling shaders... {}%", currentProgress / float(shaders.size()) * 100.0f);
@@ -179,11 +195,11 @@ int main(int argc, char** argv)
 
         for (auto& [hash, shader] : shaders)
         {
-            f.println("\t{{ 0x{:X}, {}, {}, {}, {}, {}, {{ 0x{:X}, 0x{:X}, 0x{:X} }}, {{ 0x{:X}, 0x{:X}, 0x{:X}, 0x{:X} }}, 0x{:X} }},",
+            f.println("\t{{ 0x{:X}, {}, {}, {}, {}, {}, {{ 0x{:X}, 0x{:X}, 0x{:X} }}, {{ 0x{:X}, 0x{:X}, 0x{:X}, 0x{:X} }}, 0x{:X}, {}, {} }},",
                 hash, dxil.size(), (shader.dxil != nullptr) ? shader.dxil->GetBufferSize() : 0, spirv.size(), shader.spirv.size(), shader.specConstantsMask,
                 shader.vertexFetchMask[0], shader.vertexFetchMask[1], shader.vertexFetchMask[2],
                 shader.floatConstantMask[0], shader.floatConstantMask[1], shader.floatConstantMask[2], shader.floatConstantMask[3],
-                shader.textureSlotMask);
+                shader.textureSlotMask, spirv.size() + shader.spirv.size(), shader.spirvBarycentric.size());
 
             if (shader.dxil != nullptr)
             {
@@ -192,6 +208,7 @@ int main(int argc, char** argv)
             }
             
             spirv.insert(spirv.end(), shader.spirv.begin(), shader.spirv.end());
+            spirv.insert(spirv.end(), shader.spirvBarycentric.begin(), shader.spirvBarycentric.end());
         }
 
         f.println("}};");

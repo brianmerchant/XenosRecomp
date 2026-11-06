@@ -11,7 +11,8 @@ DxcCompiler::~DxcCompiler()
     dxcCompiler->Release();
 }
 
-IDxcBlob* DxcCompiler::compile(const std::string& shaderSource, bool compilePixelShader, bool compileLibrary, bool compileSpirv)
+IDxcBlob* DxcCompiler::compile(const std::string& shaderSource, bool compilePixelShader, bool compileLibrary, bool compileSpirv,
+    bool barycentric)
 {
     DxcBuffer source{};
     source.Ptr = shaderSource.c_str();
@@ -29,7 +30,7 @@ IDxcBlob* DxcCompiler::compile(const std::string& shaderSource, bool compilePixe
     else
     {
         if (compilePixelShader)
-            target = L"-T ps_6_0";
+            target = barycentric ? L"-T ps_6_1" : L"-T ps_6_0";  // (GetAttributeAtVertex: 6.1)
         else
             target = L"-T vs_6_0";
     }
@@ -53,6 +54,9 @@ IDxcBlob* DxcCompiler::compile(const std::string& shaderSource, bool compilePixe
     }
 
     args[argCount++] = L"-Qstrip_debug";
+    // The variant that interpolates the part id itself (NG2: SupDel shaders).
+    if (barycentric)
+        args[argCount++] = L"-DNG2_BARYCENTRIC";
 
 #ifdef UNLEASHED_RECOMP
     args[argCount++] = L"-DUNLEASHED_RECOMP";

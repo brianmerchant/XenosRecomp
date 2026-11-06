@@ -1487,7 +1487,22 @@ void ShaderRecompiler::recompile(const uint8_t* shaderData, const std::string_vi
         out += "\tin float4 iPos : SV_Position,\n";
 
         for (auto& [usage, usageIndex] : INTERPOLATORS)
+        {
+            // The part id of the shaders that hide cut-off parts (SupDel):
+            // in the NG2_BARYCENTRIC variant the three vertices' values,
+            // interpolated in the shader (below).
+            if (snapTexCoord6 && usage == DeclUsage::TexCoord && usageIndex == 6)
+            {
+                out += "#ifdef NG2_BARYCENTRIC\n";
+                out += "\tnointerpolation in float4 iTexCoord6 : TEXCOORD6,\n";
+                out += "\tin float3 iBarycentrics : SV_Barycentrics,\n";
+                out += "#else\n";
+                out += "\tin float4 iTexCoord6 : TEXCOORD6,\n";
+                out += "#endif\n";
+                continue;
+            }
             println("\tin float4 i{0}{1} : {2}{1},", USAGE_VARIABLES[uint32_t(usage)], usageIndex, USAGE_SEMANTICS[uint32_t(usage)]);
+        }
 
         out += "#ifdef __spirv__\n";
         out += "\tin bool iFace : SV_IsFrontFace\n";
@@ -1667,9 +1682,27 @@ void ShaderRecompiler::recompile(const uint8_t* shaderData, const std::string_vi
         if (isPixelShader)
         {
             value = reinterpret_cast<const PixelShader*>(shader)->interpolators[i];
-            println("\tfloat4 r{} = i{}{};", uint32_t(interpolator.reg), USAGE_VARIABLES[uint32_t(interpolator.usage)], uint32_t(interpolator.usageIndex));
             if (snapTexCoord6 && interpolator.usage == DeclUsage::TexCoord && interpolator.usageIndex == 6)
+            {
+                // The part id is a whole number at each vertex and compared to
+                // 0.0001: interpolated from the first vertex (as Xenia Edge's
+                // precise interpolation) it is exact where the three are equal.
+                // Without barycentrics, NVIDIA's hardware interpolation is a
+                // hair off there: snapped to the whole number instead.
+                out += "#ifdef NG2_BARYCENTRIC\n";
+                println("\tfloat4 r{} = GetAttributeAtVertex(iTexCoord6, 0) + "
+                    "(GetAttributeAtVertex(iTexCoord6, 1) - GetAttributeAtVertex(iTexCoord6, 0)) * iBarycentrics.y + "
+                    "(GetAttributeAtVertex(iTexCoord6, 2) - GetAttributeAtVertex(iTexCoord6, 0)) * iBarycentrics.z;",
+                    uint32_t(interpolator.reg));
+                out += "#else\n";
+                println("\tfloat4 r{} = iTexCoord6;", uint32_t(interpolator.reg));
                 println("\tr{0}.y = abs(r{0}.y - round(r{0}.y)) < 0.001 ? round(r{0}.y) : r{0}.y;", uint32_t(interpolator.reg));
+                out += "#endif\n";
+            }
+            else
+            {
+                println("\tfloat4 r{} = i{}{};", uint32_t(interpolator.reg), USAGE_VARIABLES[uint32_t(interpolator.usage)], uint32_t(interpolator.usageIndex));
+            }
             printedRegisters[interpolator.reg] = true;
         }
         else
