@@ -16,6 +16,8 @@
 #include <fmt/core.h>
 #include <string>
 #include <unordered_map>
+#include <unordered_set>
+#include <vector>
 #include <xxhash.h>
 #include <zstd.h>
 
