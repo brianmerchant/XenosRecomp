@@ -1,5 +1,15 @@
 #include "shader_recompiler.h"
+#include <cstdlib>
 #include "shader_common.h"
+
+// XENOS_NAN_SAFE=1 at translation: saturate, the clamped scalar functions
+// and sqrt drop NaNs first (shader_common.h, a test for Intel GPUs).
+static bool nanSafe()
+{
+    static const bool on = std::getenv("XENOS_NAN_SAFE") != nullptr;
+    return on;
+}
+
 
 static constexpr char SWIZZLES[] = 
 { 
@@ -846,7 +856,7 @@ void ShaderRecompiler::recompile(const AluInstruction& instr)
         out += " = ";
 
         if (instr.vectorSaturate)
-            out += "saturate(";
+            out += nanSafe() ? "xsat(" : "saturate(";
 
         switch (instr.vectorOpcode)
         {
@@ -1013,7 +1023,7 @@ void ShaderRecompiler::recompile(const AluInstruction& instr)
         indent();
         out += "ps = ";
         if (instr.scalarSaturate)
-            out += "saturate(";
+            out += nanSafe() ? "xsat(" : "saturate(";
 
         switch (instr.scalarOpcode)
         {
@@ -1078,19 +1088,19 @@ void ShaderRecompiler::recompile(const AluInstruction& instr)
 
         case AluScalarOpcode::Logc:
         case AluScalarOpcode::Log:
-            print("clamp(log2({}), FLT_MIN, FLT_MAX)", op(SCALAR_0));
+            print(nanSafe() ? "xclamp(log2({}))" : "clamp(log2({}), FLT_MIN, FLT_MAX)", op(SCALAR_0));
             break;
 
         case AluScalarOpcode::Rcpc:
         case AluScalarOpcode::Rcpf:
         case AluScalarOpcode::Rcp:
-            print("clamp(rcp({}), FLT_MIN, FLT_MAX)", op(SCALAR_0));
+            print(nanSafe() ? "xclamp(rcp({}))" : "clamp(rcp({}), FLT_MIN, FLT_MAX)", op(SCALAR_0));
             break;
 
         case AluScalarOpcode::Rsqc:
         case AluScalarOpcode::Rsqf:
         case AluScalarOpcode::Rsq:
-            print("clamp(rsqrt({}), FLT_MIN, FLT_MAX)", op(SCALAR_0));
+            print(nanSafe() ? "xclamp(rsqrt({}))" : "clamp(rsqrt({}), FLT_MIN, FLT_MAX)", op(SCALAR_0));
             break;
 
         case AluScalarOpcode::Subs:
@@ -1146,7 +1156,7 @@ void ShaderRecompiler::recompile(const AluInstruction& instr)
             break;
 
         case AluScalarOpcode::Sqrt:
-            print("sqrt({})", op(SCALAR_0));
+            print(nanSafe() ? "xsqrt({})" : "sqrt({})", op(SCALAR_0));
             break;
 
         case AluScalarOpcode::Mulsc0:

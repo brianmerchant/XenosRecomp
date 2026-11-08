@@ -26,6 +26,19 @@ XE_MUL_ZERO(float)
 XE_MUL_ZERO(float2)
 XE_MUL_ZERO(float3)
 XE_MUL_ZERO(float4)
+// NaN-safe clamps (XENOS_NAN_SAFE at translation, a test for Intel GPUs,
+// #18): where NVIDIA's and AMD's saturate/min/max drop a NaN operand, Intel's
+// may keep it, so a NaN anywhere turns a pixel white. These make the NaN a 0
+// before clamping, which is what Xenos itself does for a saturated result.
+#define XE_NAN_SAFE(T) \
+    precise T xsat(T v) { return saturate(select(isnan(v), (T)0.0, v)); } \
+    precise T xclamp(T v) { return clamp(select(isnan(v), (T)0.0, v), FLT_MIN, FLT_MAX); }
+XE_NAN_SAFE(float)
+XE_NAN_SAFE(float2)
+XE_NAN_SAFE(float3)
+XE_NAN_SAFE(float4)
+precise float xsqrt(float v) { return sqrt(max(v, 0.0)); }
+
 precise float dotz(float4 a, float4 b) { precise float4 p = mulz(a, b); return p.x + p.y + p.z + p.w; }
 precise float dotz(float3 a, float3 b) { precise float3 p = mulz(a, b); return p.x + p.y + p.z; }
 precise float dotz(float2 a, float2 b) { precise float2 p = mulz(a, b); return p.x + p.y; }
