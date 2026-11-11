@@ -1706,7 +1706,11 @@ void ShaderRecompiler::recompile(const uint8_t* shaderData, const std::string_vi
                     uint32_t(interpolator.reg));
                 out += "#else\n";
                 println("\tfloat4 r{} = iTexCoord6;", uint32_t(interpolator.reg));
-                println("\tr{0}.y = abs(r{0}.y - round(r{0}.y)) < 0.001 ? round(r{0}.y) : r{0}.y;", uint32_t(interpolator.reg));
+                // Every component: x is 1.0 at the vertices of a part that can be
+                // cut off, and the shaders test 1.0 > x before comparing the id;
+                // interpolated to 0.99999994 it cut pixels out of whole limbs
+                // (#20, GPUs without barycentrics).
+                println("\tr{0} = select(abs(r{0} - round(r{0})) < 0.001, round(r{0}), r{0});", uint32_t(interpolator.reg));
                 out += "#endif\n";
             }
             else
