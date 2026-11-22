@@ -119,9 +119,10 @@ uint2 getTexture2DDimensions(Texture2D<float4> texture)
     return dimensions;
 }
 
-// A texture index carries its render scale above bit 20 (textures resolved
-// from scaled render targets: scale - 1); fetch offsets, filter weights and
-// bicubic taps are in the guest's texels.
+// A texture index carries its render scale above bit 20, in halves (textures
+// resolved from scaled render targets: 2 x scale - 2, so 1x is 0, as every
+// other texture's, and 1.5x is 1); fetch offsets, filter weights and bicubic
+// taps are in the guest's texels.
 uint textureHeapIndex(uint resourceDescriptorIndex)
 {
     return resourceDescriptorIndex & 0xFFFFFu;
@@ -129,8 +130,9 @@ uint textureHeapIndex(uint resourceDescriptorIndex)
 
 float2 getGuestTexture2DDimensions(uint resourceDescriptorIndex)
 {
-    return float2(getTexture2DDimensions(g_Texture2DDescriptorHeap[textureHeapIndex(resourceDescriptorIndex)])) /
-        float((resourceDescriptorIndex >> 20) + 1);
+    // (rounded: at 1.5x an odd guest size's host one is a third off)
+    return round(float2(getTexture2DDimensions(g_Texture2DDescriptorHeap[textureHeapIndex(resourceDescriptorIndex)])) /
+        (float((resourceDescriptorIndex >> 20) + 2) * 0.5));
 }
 
 float4 tfetch2D(uint resourceDescriptorIndex, uint samplerDescriptorIndex, float2 texCoord, float2 offset)
